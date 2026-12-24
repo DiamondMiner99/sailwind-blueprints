@@ -14,7 +14,7 @@ namespace ShipBlueprints
         public const string PluginName = "Ship Blueprints";
         // BepInEx 5 parses this as a strict System.Version. A suffix such as "-alpha" makes the
         // chainloader skip the plugin.
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.1.1";
 
         public static Plugin Instance { get; private set; }
         public static ManualLogSource Log { get; private set; }

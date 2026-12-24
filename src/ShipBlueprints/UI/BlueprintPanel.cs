@@ -387,7 +387,7 @@ namespace ShipBlueprints.UI
             if (preview.Remove > 0) parts.Add($"removes {preview.Remove} installed sail{Plural(preview.Remove)}");
             if (preview.PartsChanged > 0) parts.Add($"changes {preview.PartsChanged} part option{Plural(preview.PartsChanged)}");
             if (preview.Repainted.Count > 0) parts.Add("repaints the " + JoinAnd(preview.Repainted));
-            if (parts.Count == 0) return "Matches the boat as it is.";
+            if (parts.Count == 0) return "Matches the rig you own.";
             return "Loading " + string.Join(", ", parts.ToArray()) + ".";
         }
 
@@ -405,7 +405,8 @@ namespace ShipBlueprints.UI
             string name = (_name ?? "").Trim();
             if (name.Length == 0 || !CanAct) return;
 
-            if (_pendingOverwrite != name && File.Exists(BlueprintStore.PathFor(_hullName, name)))
+            // Only the "Replace it" button replaces. A double click on Save or a second Return lands here again.
+            if (File.Exists(BlueprintStore.PathFor(_hullName, name)))
             {
                 _pendingOverwrite = name;
                 return;
@@ -550,6 +551,8 @@ namespace ShipBlueprints.UI
                 return;
             }
 
+            // Closed while the load ran: opened again, or what could not be loaded would never be seen.
+            if (!_open) Open();
             _status.Clear();
             _status.Add(report.Failed ? $"Loading \"{report.Name}\" did not finish." : $"Loaded \"{report.Name}\".");
             _status.Add($"Kept {report.Kept}, ordered {report.Ordered} and removed {report.Removed} sail{Plural(report.Removed)}; "

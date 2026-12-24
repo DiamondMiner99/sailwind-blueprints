@@ -38,6 +38,16 @@ namespace ShipBlueprints.Yard
                 {
                     Plugin.Log.LogWarning("[Hooks] could not note Shipyard Expansion's sail settings: " + e.Message);
                 }
+
+                try
+                {
+                    Loader.OnOrderReset();
+                    OwnedRig.Note(__instance.GetCurrentBoat());
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogWarning("[Hooks] could not note the sails on the boat: " + e.Message);
+                }
             }
         }
 
@@ -92,8 +102,12 @@ namespace ShipBlueprints.Yard
     {
         private static bool AnyPanelUnderMouse => UI.BlueprintPanel.MouseOverPanel;
 
-        /// <summary>The mouse is over a panel, a name is being typed, or a load is running.</summary>
-        private static bool PointerBlocked => AnyPanelUnderMouse || UI.BlueprintPanel.Typing || Loader.Busy;
+        /// <summary>
+        /// The mouse is over a panel, a name is being typed, or a load is running. A mouse press outside
+        /// the panel ends the typing, so it goes through; the panel only hears of it after this.
+        /// </summary>
+        private static bool PointerBlocked => AnyPanelUnderMouse || Loader.Busy
+            || (UI.BlueprintPanel.Typing && !Input.GetMouseButtonDown(0));
 
         private static AccessTools.FieldRef<MouseButtonPointer, GoPointerButton> _pointedAt;
         private static bool _pointedAtResolved;
@@ -120,8 +134,8 @@ namespace ShipBlueprints.Yard
             if (_pointedAt != null) _pointedAt(pointer) = null;
         }
 
-        // The shipyard's buttons are raycast from the mouse here (MouseButtonPointer.cs:50-97) and
-        // pressed in LateUpdate on mouse-down or the pick-up key (MouseButtonPointer.cs:141-145).
+        // LateUpdate raycasts the shipyard's buttons from the mouse here and then presses the one it found
+        // on mouse-down or the pick-up key (MouseButtonPointer.cs:120-145).
         [HarmonyPatch(typeof(MouseButtonPointer), "DoRaycast")]
         private static class RaycastPatch
         {
@@ -133,8 +147,8 @@ namespace ShipBlueprints.Yard
             }
         }
 
-        // DoRaycast runs in FixedUpdate, which can skip a frame, so the button it found last is cleared
-        // here too before the click check reads it.
+        // Up to Sailwind 0.41 the raycast ran in FixedUpdate, which can skip a frame, so the button it found
+        // last is cleared here too before the click check reads it.
         [HarmonyPatch(typeof(MouseButtonPointer), "LateUpdate")]
         private static class ClickPatch
         {

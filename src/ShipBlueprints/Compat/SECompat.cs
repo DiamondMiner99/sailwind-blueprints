@@ -149,29 +149,20 @@ namespace ShipBlueprints.Compat
         }
 
         /// <summary>
-        /// True when a live sail has the spar angle and flip a blueprint asks for. Neither can be changed
-        /// on an installed sail (SE only shows those buttons for uninstalled sails), so an installed
-        /// sail that differs has to be replaced, not adjusted.
+        /// True when a sail on the boat (as Capture described it) has the spar angle and flip a blueprint
+        /// asks for. Neither can be changed on an installed sail (SE only shows those buttons for
+        /// uninstalled sails), so an installed sail that differs has to be replaced, not adjusted.
         /// </summary>
-        public static bool ShapeMatches(Sail sail, SailSpec spec)
+        public static bool ShapeMatches(SailSpec onBoat, SailSpec wanted)
         {
-            if (!Available || !spec.HasExtrasFrom(Mod)) return true;
-            try
-            {
-                Component scaler = sail.GetComponent(_scaler);
-                if (scaler == null) return true;
+            // Nothing described: no SE, or a sail it has no settings for.
+            if (!wanted.HasExtrasFrom(Mod) || onBoat.GetExtra(Mod, "flipped") == null) return true;
 
-                if (TryFloat(spec.GetExtra(Mod, "angle"), out float angle)
-                    && Mathf.Abs(Mathf.DeltaAngle((float)_angle.GetValue(scaler, null), angle)) > 0.5f)
-                    return false;
+            if (TryFloat(wanted.GetExtra(Mod, "angle"), out float angle) && TryFloat(onBoat.GetExtra(Mod, "angle"), out float now)
+                && Mathf.Abs(Mathf.DeltaAngle(now, angle)) > 0.5f)
+                return false;
 
-                bool wantFlipped = spec.GetExtra(Mod, "flipped") == "true";
-                return (bool)_flipped.GetValue(scaler, null) == wantFlipped;
-            }
-            catch
-            {
-                return true;
-            }
+            return (onBoat.GetExtra(Mod, "flipped") == "true") == (wanted.GetExtra(Mod, "flipped") == "true");
         }
 
         /// <summary>

@@ -67,7 +67,6 @@ namespace ShipBlueprints.Yard
                 }
             }
 
-            GameObject[] prefabs = PrefabsDirectory.instance != null ? PrefabsDirectory.instance.sails : null;
             foreach (Mast mast in refs.masts)
             {
                 if (mast == null || mast.sails == null) continue;
@@ -85,27 +84,7 @@ namespace ShipBlueprints.Yard
                         continue;
                     }
 
-                    GameObject prefab = prefabs != null && sail.prefabIndex >= 0 && sail.prefabIndex < prefabs.Length
-                        ? prefabs[sail.prefabIndex]
-                        : null;
-                    Sail prefabSail = prefab != null ? prefab.GetComponent<Sail>() : null;
-
-                    var spec = new SailSpec
-                    {
-                        prefabIndex = sail.prefabIndex,
-                        prefabName = prefab != null ? prefab.name : null,
-                        sailName = prefabSail != null ? prefabSail.sailName : sail.sailName,
-                        category = (int)sail.category,
-                        mastIndex = Array.IndexOf(refs.masts, mast),
-                        mastName = mast.gameObject.name,
-                        installHeight = sail.GetCurrentInstallHeight(),
-                        scaleY = sail.GetScaleY(),
-                        scaleZ = sail.GetScaleZ(),
-                        color = sail.activeColor,
-                        area = sail.sailArea,
-                    };
-                    SECompat.Capture(sail, spec);
-                    blueprint.sails.Add(spec);
+                    blueprint.sails.Add(Describe(sail, mast, Array.IndexOf(refs.masts, mast)));
                 }
             }
 
@@ -118,6 +97,33 @@ namespace ShipBlueprints.Yard
                 + (blueprint.paint != null ? ", paint " + string.Join(" ", blueprint.paint.ConvertAll(c => c.ToString(CultureInfo.InvariantCulture)).ToArray()) : "")
                 + ".");
             return blueprint;
+        }
+
+        /// <summary>A sail on the boat, in the form a blueprint stores it.</summary>
+        public static SailSpec Describe(Sail sail, Mast mast, int mastIndex)
+        {
+            GameObject[] prefabs = PrefabsDirectory.instance != null ? PrefabsDirectory.instance.sails : null;
+            GameObject prefab = prefabs != null && sail.prefabIndex >= 0 && sail.prefabIndex < prefabs.Length
+                ? prefabs[sail.prefabIndex]
+                : null;
+            Sail prefabSail = prefab != null ? prefab.GetComponent<Sail>() : null;
+
+            var spec = new SailSpec
+            {
+                prefabIndex = sail.prefabIndex,
+                prefabName = prefab != null ? prefab.name : null,
+                sailName = prefabSail != null ? prefabSail.sailName : sail.sailName,
+                category = (int)sail.category,
+                mastIndex = mastIndex,
+                mastName = mast.gameObject.name,
+                installHeight = sail.GetCurrentInstallHeight(),
+                scaleY = sail.GetScaleY(),
+                scaleZ = sail.GetScaleZ(),
+                color = sail.activeColor,
+                area = sail.sailArea,
+            };
+            SECompat.Capture(sail, spec);
+            return spec;
         }
     }
 }

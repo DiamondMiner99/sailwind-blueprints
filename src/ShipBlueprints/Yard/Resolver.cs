@@ -21,7 +21,13 @@ namespace ShipBlueprints.Yard
         public bool ColorOffered;
 
         /// <summary>An installed sail identical to this one, which is kept instead of ordering a new one.</summary>
+        public SailSpec Kept;
+
+        /// <summary>The same sail on the boat. Only set for a load, not for a preview.</summary>
         public Sail Existing;
+
+        /// <summary>Kept, but in a color that cannot be changed to the saved one here.</summary>
+        public bool KeepsOtherColor => Kept != null && !ColorOffered && Kept.color != Spec.color;
     }
 
     internal sealed class Plan
@@ -97,14 +103,15 @@ namespace ShipBlueprints.Yard
     /// </summary>
     internal static class Resolver
     {
-        public static Plan Resolve(Blueprint blueprint, Shipyard yard)
+        /// <summary>Paint is what the player has paid for: a color already on the boat needs no yard to sell it.</summary>
+        public static Plan Resolve(Blueprint blueprint, Shipyard yard, int[] paint)
         {
             GameObject boat = yard.GetCurrentBoat();
             var plan = new Plan { Blueprint = blueprint };
 
             ResolveParts(blueprint, boat.GetComponent<BoatCustomParts>(), plan);
             ResolveSails(blueprint, boat.GetComponent<BoatRefs>(), yard, plan);
-            ResolvePaint(blueprint, boat.GetComponent<BoatCustomColors>(), yard, plan);
+            ResolvePaint(blueprint, boat.GetComponent<BoatCustomColors>(), paint, yard, plan);
 
             if (!SECompat.Available)
             {
@@ -126,10 +133,9 @@ namespace ShipBlueprints.Yard
         public static List<KeyValuePair<Mast, Sail>> ClaimExisting(Plan plan, BoatRefs refs)
         {
             var leftovers = new List<KeyValuePair<Mast, Sail>>();
-            foreach (PlannedSail planned in plan.Sails) planned.Existing = null;
-
-            foreach (Mast mast in refs.masts)
+            for (int i = 0; i < refs.masts.Length; i++)
             {
+                Mast mast = refs.masts[i];
                 if (mast == null || mast.sails == null) continue;
 
                 foreach (GameObject sailObject in mast.sails)
@@ -137,19 +143,7 @@ namespace ShipBlueprints.Yard
                     Sail sail = sailObject != null ? sailObject.GetComponent<Sail>() : null;
                     if (sail == null) continue;
 
-                    PlannedSail claim = null;
-                    if (sail.IsInstalled())
-                    {
-                        foreach (PlannedSail planned in plan.Sails)
-                        {
-                            if (planned.Existing == null && planned.Mast == mast && SameSail(sail, planned))
-                            {
-                                claim = planned;
-                                break;
-                            }
-                        }
-                    }
-
+                    PlannedSail claim = sail.IsInstalled() ? Claim(plan, mast, Capture.Describe(sail, mast, i)) : null;
                     if (claim != null) claim.Existing = sail;
                     else leftovers.Add(new KeyValuePair<Mast, Sail>(mast, sail));
                 }
@@ -157,24 +151,46 @@ namespace ShipBlueprints.Yard
             return leftovers;
         }
 
-        /// <summary>What loading would do to the boat as it stands, for the list's detail view.</summary>
+        /// <summary>The first planned sail on this mast that is the same as one on the boat, now kept for it, or null.</summary>
+        private static PlannedSail Claim(Plan plan, Mast mast, SailSpec onBoat)
+        {
+            foreach (PlannedSail planned in plan.Sails)
+            {
+                if (planned.Kept != null || planned.Mast != mast || !SameSail(onBoat, planned)) continue;
+                planned.Kept = onBoat;
+                return planned;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// What loading would do, for the list's detail view. Worked out against the boat without its
+        /// unpaid order, which a load cancels first.
+        /// </summary>
         public static Preview BuildPreview(Blueprint blueprint, Shipyard yard)
         {
             GameObject boat = yard.GetCurrentBoat();
-            Plan plan = Resolve(blueprint, yard);
-            List<KeyValuePair<Mast, Sail>> leftovers = ClaimExisting(plan, boat.GetComponent<BoatRefs>());
+            OwnedRig owned = OwnedRig.Of(boat);
+            Plan plan = Resolve(blueprint, yard, owned.Paint);
 
             var preview = new Preview { Notes = new Notes() };
             preview.Notes.AddRange(plan.Notes);
 
             foreach (SailSpec spec in blueprint.sails) preview.Area += spec.area;
 
-            int colorFallbacks = 0;
+            Mast[] masts = boat.GetComponent<BoatRefs>().masts;
+            foreach (SailSpec sail in owned.Sails)
+            {
+                if (Claim(plan, masts[sail.mastIndex], sail) == null) preview.Remove++;
+            }
+
+            int colorFallbacks = 0, colorsKept = 0;
             foreach (PlannedSail planned in plan.Sails)
             {
-                if (planned.Existing != null)
+                if (planned.Kept != null)
                 {
                     preview.Keep++;
+                    if (planned.KeepsOtherColor) colorsKept++;
                 }
                 else if (planned.YardPrefab == null)
                 {
@@ -189,11 +205,7 @@ namespace ShipBlueprints.Yard
             }
             if (colorFallbacks > 0)
                 preview.Notes.Add($"{colorFallbacks} sail(s) use a color this shipyard does not offer and would get its default color.");
-
-            foreach (KeyValuePair<Mast, Sail> pair in leftovers)
-            {
-                if (pair.Value.IsInstalled()) preview.Remove++;
-            }
+            if (colorsKept > 0) preview.Notes.Add(KeptColorNote(colorsKept));
 
             var parts = boat.GetComponent<BoatCustomParts>();
             if (plan.PartOptions != null && parts != null)
@@ -204,15 +216,19 @@ namespace ShipBlueprints.Yard
                 }
             }
 
-            int[] current = CurrentPaint(boat.GetComponent<BoatCustomColors>());
-            if (plan.Paint != null && current != null)
+            if (plan.Paint != null)
             {
-                for (int i = 0; i < plan.Paint.Length && i < current.Length; i++)
+                for (int i = 0; i < plan.Paint.Length; i++)
                 {
-                    if (plan.Paint[i].HasValue && plan.Paint[i].Value != current[i]) preview.Repainted.Add(PaintName(i));
+                    if (plan.Paint[i].HasValue && plan.Paint[i].Value != owned.Paint[i]) preview.Repainted.Add(PaintName(i));
                 }
             }
             return preview;
+        }
+
+        public static string KeptColorNote(int count)
+        {
+            return $"{count} installed sail(s) keep their color because the saved color is not offered here.";
         }
 
         /// <summary>The boat's paint as shown, unpaid paint included, or null when it has none to read.</summary>
@@ -266,10 +282,9 @@ namespace ShipBlueprints.Yard
         /// Paint the shipyard sells, the same as its paint buttons: bare wood or one of its colors.
         /// Anything else leaves that part as it is.
         /// </summary>
-        private static void ResolvePaint(Blueprint blueprint, BoatCustomColors colors, Shipyard yard, Plan plan)
+        private static void ResolvePaint(Blueprint blueprint, BoatCustomColors colors, int[] current, Shipyard yard, Plan plan)
         {
-            int[] current = CurrentPaint(colors);
-            if (blueprint.paint == null || current == null) return;
+            if (blueprint.paint == null || colors == null || current == null) return;
 
             Color[] palette = PrefabsDirectory.instance != null ? PrefabsDirectory.instance.sailColors : null;
             int count = current.Length;
@@ -303,17 +318,17 @@ namespace ShipBlueprints.Yard
         /// Same prefab, height and size, and for Shipyard Expansion the same spar angle and flip. Color
         /// and texture are left out because both can be changed on an installed sail for free.
         /// </summary>
-        public static bool SameSail(Sail live, PlannedSail planned)
+        private static bool SameSail(SailSpec onBoat, PlannedSail planned)
         {
-            if (live.prefabIndex != planned.PrefabIndex) return false;
+            if (onBoat.prefabIndex != planned.PrefabIndex) return false;
 
             SailSpec spec = planned.Spec;
-            if (Mathf.Abs(live.GetCurrentInstallHeight() - spec.installHeight) > 0.05f) return false;
-            if (spec.scaleY > 0f && (Mathf.Abs(live.GetScaleY() - spec.scaleY) > 0.01f
-                || Mathf.Abs(live.GetScaleZ() - spec.scaleZ) > 0.01f))
+            if (Mathf.Abs(onBoat.installHeight - spec.installHeight) > 0.05f) return false;
+            if (spec.scaleY > 0f && (Mathf.Abs(onBoat.scaleY - spec.scaleY) > 0.01f
+                || Mathf.Abs(onBoat.scaleZ - spec.scaleZ) > 0.01f))
                 return false;
 
-            return SECompat.ShapeMatches(live, spec);
+            return SECompat.ShapeMatches(onBoat, spec);
         }
 
         private static void ResolveParts(Blueprint blueprint, BoatCustomParts parts, Plan plan)

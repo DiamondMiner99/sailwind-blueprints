@@ -58,6 +58,9 @@ namespace ShipBlueprints.Yard
 
         private static Coroutine _routine;
 
+        // The paint the last load put on, while the order it made is still open.
+        private static int?[] _loadedPaint;
+
         // Private in ShipyardUI. Called rather than copied so a mod that changes which sails a mast
         // takes is respected.
         private static readonly MethodInfo SailMastCompatible = AccessTools.Method(typeof(ShipyardUI), "SailMastCompatible");
@@ -72,6 +75,9 @@ namespace ShipBlueprints.Yard
             _routine = Plugin.Instance.StartCoroutine(Run(blueprint));
             return true;
         }
+
+        /// <summary>The order was paid for, called off or started: nothing on the boat is from an unpaid load now.</summary>
+        public static void OnOrderReset() => _loadedPaint = null;
 
         /// <summary>Stops a load in progress. Called when the boat leaves the shipyard.</summary>
         public static void Abort()
@@ -98,9 +104,18 @@ namespace ShipBlueprints.Yard
                 bool cleaning = yard.IncludeHullCleaning();
                 bool repair = yard.IncludeRepair();
                 var colors = boat.GetComponent<BoatCustomColors>();
-                int[] paintBefore = Resolver.CurrentPaint(colors);
+                int[] picked = Resolver.CurrentPaint(colors);
+                int?[] loaded = _loadedPaint;
 
-                if (!Step(report, "cancel the current order", () => yard.CancelOrder())) yield break;
+                if (!Step(report, "cancel the current order", () =>
+                {
+                    // The same as every shipyard button does. No mast is selected after a load, and a sail
+                    // picked from a list left open would have none to go on (Shipyard.AddNewSail throws).
+                    ShipyardUI.instance.HideNewSailButtons();
+                    ShipyardUI.instance.CloseSailCategoryMenu();
+                    yard.CancelOrder();
+                }))
+                    yield break;
                 // CancelOrder destroys and rebuilds every sail; Destroy only takes effect at the end of the frame.
                 yield return Plugin.Instance.StartCoroutine(Settle());
                 if (!StillHere(yard, boat, report)) yield break;
@@ -109,13 +124,14 @@ namespace ShipBlueprints.Yard
                 List<KeyValuePair<Mast, Sail>> leftovers = null;
                 if (!Step(report, "read the blueprint", () =>
                 {
-                    plan = Resolver.Resolve(blueprint, yard);
+                    plan = Resolver.Resolve(blueprint, yard, Resolver.CurrentPaint(colors));
                     leftovers = Resolver.ClaimExisting(plan, boat.GetComponent<BoatRefs>());
                 }))
                     yield break;
                 report.Notes.AddRange(plan.Notes);
 
                 if (!Step(report, "remove sails", () => RemoveAndKeep(yard, plan, leftovers, report))) yield break;
+                RelinkTopsails(boat);
                 if (!Step(report, "order parts", () => OrderParts(yard, boat, plan, report))) yield break;
                 // Lets newly shown masts finish enabling before sails are hung on them.
                 yield return Plugin.Instance.StartCoroutine(Settle());
@@ -137,7 +153,8 @@ namespace ShipBlueprints.Yard
                 if (!StillHere(yard, boat, report)) yield break;
                 HoldRechecks = false;
                 // A paint failure is reported but the order is still finished.
-                Step(report, "paint the boat", () => ApplyPaint(colors, plan.Paint, paintBefore, report));
+                Step(report, "paint the boat", () => ApplyPaint(colors, plan.Paint, picked, loaded, report));
+                RelinkTopsails(boat);
                 if (!Step(report, "finish the order", () => Finish(yard, cleaning, repair, report))) yield break;
 
                 // Stock lets Confirm through for a sail whose check has not started yet, and
@@ -238,16 +255,43 @@ namespace ShipBlueprints.Yard
                 report.Removed++;
             }
 
+            int colorsKept = 0;
             foreach (PlannedSail planned in plan.Sails)
             {
                 if (planned.Existing == null) continue;
                 report.Kept++;
+                if (planned.KeepsOtherColor) colorsKept++;
 
                 // Stock lets any sail be recolored (ShipyardSailInstaller.ChangeSailColor has no
                 // installed check). A color this yard does not offer is left as it is.
                 if (planned.ColorOffered && planned.Existing.activeColor != planned.Spec.color)
                     planned.Existing.ChangeSailColor(planned.Spec.color);
                 SECompat.ApplyTexture(planned.Existing, planned.Spec);
+            }
+            if (colorsKept > 0) report.Notes.Add(Resolver.KeptColorNote(colorsKept));
+        }
+
+        /// <summary>
+        /// Shipyard Expansion ties a square sail on a topmast to the one on the mast below
+        /// (TopsailPatch), but only looks when the topmast's own sails change. After the sail below is
+        /// replaced, a kept topsail would follow one that is gone and throw every frame
+        /// (SquareTopsailAngleMirror.LateUpdate).
+        /// </summary>
+        private static void RelinkTopsails(GameObject boat)
+        {
+            if (!ModDetect.ShipyardExpansionInstalled) return;
+            foreach (Mast mast in boat.GetComponent<BoatRefs>().masts)
+            {
+                if (mast == null || mast.sails == null || !mast.gameObject.activeInHierarchy) continue;
+                if (!mast.sails.Exists(sail => sail != null && sail.GetComponent<Sail>().squareSail)) continue;
+                try
+                {
+                    mast.UpdateControllerAttachments();
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogWarning($"[Load] could not relink the sails on '{mast.name}': {e.Message}");
+                }
             }
         }
 
@@ -324,7 +368,14 @@ namespace ShipBlueprints.Yard
 
             // LoadScale is how the game restores a saved size (Mast.LoadSail), and Shipyard Expansion
             // postfixes it with its absolute scale, so it works with and without SE.
-            if (spec.scaleY > 0f && spec.scaleZ > 0f) sail.LoadScale(spec.scaleY, spec.scaleZ);
+            if (spec.scaleY > 0f && spec.scaleZ > 0f)
+            {
+                // It scales the model's offset too, and expects the prefab's. SE has already scaled a sail
+                // that was too tall for the mast (its auto-fit), and a second time over would misplace it.
+                sail.cloth.transform.parent.localPosition =
+                    planned.YardPrefab.GetComponent<Sail>().cloth.transform.parent.localPosition;
+                sail.LoadScale(spec.scaleY, spec.scaleZ);
+            }
 
             // Spritsail masts fix the height (ShipyardSailInstaller.MoveHeldSail refuses to move them).
             // No higher than its move buttons go: MoveHeldSail(0) below only pulls a sail up from under the
@@ -384,25 +435,33 @@ namespace ShipBlueprints.Yard
 
         /// <summary>
         /// CancelOrder put back the paint the boat was bought with. Each part gets the blueprint's paint,
-        /// or the paint the player had picked before the load where the blueprint leaves it alone. The
-        /// shipyard prices paint against what was bought (Shipyard.UpdateOrder, run in Finish), so it is
-        /// in the order.
+        /// or the paint the player had picked before the load where the blueprint leaves it alone. Paint an
+        /// earlier unpaid load put on (loaded) is not the player's pick and goes with that load's order.
+        /// The shipyard prices paint against what was bought (Shipyard.UpdateOrder, run in Finish), so it
+        /// is in the order.
         /// </summary>
-        private static void ApplyPaint(BoatCustomColors colors, int?[] planned, int[] before, LoadReport report)
+        private static void ApplyPaint(BoatCustomColors colors, int?[] planned, int[] picked, int?[] loaded, LoadReport report)
         {
             int[] now = Resolver.CurrentPaint(colors);
             if (now == null) return;
+            _loadedPaint = planned;
             for (int i = 0; i < now.Length; i++)
             {
                 if (!Resolver.Paintable(colors, i)) continue;
                 int? wanted = planned != null && i < planned.Length ? planned[i] : null;
-                int seen = before != null && i < before.Length ? before[i] : now[i];
-                int target = wanted ?? seen;
+                int target = wanted ?? CarriedOver(i, now, picked, loaded);
                 if (target == now[i]) continue;
 
                 colors.ApplyColor(i, target);
-                if (wanted.HasValue && target != seen) report.Repainted.Add(Resolver.PaintName(i));
+                if (wanted.HasValue) report.Repainted.Add(Resolver.PaintName(i));
             }
+        }
+
+        private static int CarriedOver(int part, int[] now, int[] picked, int?[] loaded)
+        {
+            if (picked == null || part >= picked.Length) return now[part];
+            bool fromLoad = loaded != null && part < loaded.Length && loaded[part] == picked[part];
+            return fromLoad ? now[part] : picked[part];
         }
     }
 }

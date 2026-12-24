@@ -171,6 +171,7 @@ namespace ShipBlueprints.Data
             incomplete = false;
             try
             {
+                if (new FileInfo(file).Length > MaxFile) throw new InvalidDataException("the file is too large for a blueprint");
                 Blueprint blueprint = FromJson(File.ReadAllText(file), out incomplete);
                 if (blueprint == null)
                 {
@@ -188,11 +189,46 @@ namespace ShipBlueprints.Data
             }
         }
 
-        /// <summary>The blueprint in a JSON text, or null when it is some other JSON. Throws FormatException.</summary>
+        // A real blueprint is about 20 KB and a thousand or so values, and its longest list is a few dozen
+        // sails or parts. Codes come from strangers, and a short one can unpack to hundreds of thousands of
+        // empty sails, which would be written out in full and read again each time the panel opens.
+        private const long MaxFile = 2 * 1024 * 1024;
+        private const int MaxValues = 50000;
+        private const int MaxLength = 500;
+
+        /// <summary>Whether there are more values than left, or a list or text longer than MaxLength.</summary>
+        private static bool Oversized(object parsed, ref int left)
+        {
+            if (--left < 0) return true;
+            if (parsed is string text) return text.Length > MaxLength;
+            if (parsed is List<object> list)
+            {
+                if (list.Count > MaxLength) return true;
+                foreach (object item in list)
+                {
+                    if (Oversized(item, ref left)) return true;
+                }
+            }
+            else if (parsed is Dictionary<string, object> map)
+            {
+                foreach (object value in map.Values)
+                {
+                    if (Oversized(value, ref left)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The blueprint in a JSON text, or null when it is some other JSON. Throws FormatException, or
+        /// InvalidDataException when it is too big to be one.
+        /// </summary>
         private static Blueprint FromJson(string text, out bool incomplete)
         {
             incomplete = false;
             object parsed = Json.Parse(text);
+            int left = MaxValues;
+            if (Oversized(parsed, ref left)) throw new InvalidDataException("too large for a blueprint");
             Blueprint blueprint = Json.To<Blueprint>(parsed);
             if (blueprint == null || (string.IsNullOrEmpty(blueprint.hullKey) && string.IsNullOrEmpty(blueprint.hullName))) return null;
 
@@ -224,6 +260,10 @@ namespace ShipBlueprints.Data
             catch (FormatException e)
             {
                 throw new FormatException("The code is damaged. Ask for it again.", e);
+            }
+            catch (InvalidDataException e)
+            {
+                throw new FormatException("That is too large to be a blueprint.", e);
             }
             if (blueprint == null) throw new FormatException("The clipboard does not hold a blueprint code.");
             if (incomplete) throw new FormatException("That blueprint has no sails or parts in it.");
