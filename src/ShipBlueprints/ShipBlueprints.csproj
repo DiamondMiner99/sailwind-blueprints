@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>ShipBlueprints</AssemblyName>
+    <RootNamespace>ShipBlueprints</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <!-- The build machine's own folder names stay out of the DLL. -->
+    <PathMap>$(MSBuildProjectDirectory)=/ShipBlueprints</PathMap>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Sailwind</GameDir>
+  </PropertyGroup>
+
+  <!-- Never copy the game or BepInEx assemblies into the build output. -->
+  <ItemDefinitionGroup>
+    <Reference>
+      <Private>false</Private>
+    </Reference>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(GameDir)/BepInEx/core/BepInEx.dll</HintPath>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDir)/BepInEx/core/0Harmony.dll</HintPath>
+    </Reference>
+
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.CoreModule.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.PhysicsModule.dll</HintPath>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.IMGUIModule.dll</HintPath>
+    </Reference>
+    <!-- The shipyard's own UI is world-space TextMesh. -->
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.TextRenderingModule.dll</HintPath>
+    </Reference>
+    <!-- Thumbnail PNGs. -->
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.ImageConversionModule.dll</HintPath>
+    </Reference>
+    <!-- Sail.cloth is a UnityEngine.Cloth; binding to Sail members can need the type resolved. -->
+    <Reference Include="UnityEngine.ClothModule">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/UnityEngine.ClothModule.dll</HintPath>
+    </Reference>
+
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/Assembly-CSharp.dll</HintPath>
+    </Reference>
+    <!-- The game's own key bindings (GameInput) are compiled into this one. -->
+    <Reference Include="Oculus.VR">
+      <HintPath>$(GameDir)/Sailwind_Data/Managed/Oculus.VR.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Lets the net472 target build without the .NET Framework 4.7.2 targeting pack installed. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

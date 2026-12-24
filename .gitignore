@@ -1,0 +1,17 @@
+bin/
+obj/
+*.user
+.vs/
+.idea/
+
+# Decompiled game or mod code belongs to its authors and is never committed
+decomp*/
+modrefs/
+
+# Claude Code config
+CLAUDE.md
+.claude/
+
+# Release artifacts and logs
+*.zip
+*.log
